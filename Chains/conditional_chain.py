@@ -1,0 +1,70 @@
+from langchain_huggingface import HuggingFacePipeline, ChatHuggingFace
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.prompts import PromptTemplate
+from dotenv import load_dotenv
+from langchain_core.output_parsers import StrOutputParser, PydanticOutputParser
+from langchain_core.runnables import RunnableParallel, RunnableBranch, RunnableLambda
+
+from pydantic import BaseModel, Field
+from typing import Literal
+
+load_dotenv()
+
+import os
+
+os.environ['HF_HOME'] = 'D:/huggingface_cache'
+
+# llm = HuggingFacePipeline.from_model_id(
+#   model_id= 'TinyLlama/TinyLlama-1.1B-Chat-v1.0',
+#   task='text-generation',
+#   pipeline_kwargs=dict(
+#     temperature = .5,
+#     max_new_tokens=100
+#   )
+# )
+
+# model = ChatHuggingFace(llm=llm)
+
+model = ChatGoogleGenerativeAI(
+    model="gemini-3.8-flash",
+    temperature=0.5
+)
+
+parser = StrOutputParser()
+
+class feedback(BaseModel):
+  sentiment: Literal['positive', 'negative'] = Field(description="Give the sentiment of the feedback")
+
+parser2 = PydanticOutputParser(pydantic_object=feedback)
+
+prompt1 = PromptTemplate(
+    template='Classify the sentiment of the following feedback text into postive or negative \n {feedback} \n {format_instruction}',
+    input_variables=['feedback'],
+    partial_variables={'format_instruction': parser2.get_format_instructions()}
+)
+
+classifier_chain = prompt1 | model | parser
+
+prompt2 = PromptTemplate(
+  template="Write an appropriate response to this positive feedback \n {feedback}",
+  input_variables=['feedback']
+)
+
+prompt3 = PromptTemplate(
+  template="Write an appropriate response to this negative feedback \n {feedback}",
+  input_variables=['feedback']
+)
+
+branch_chain = RunnableBranch(
+  (lambda x:x.sentiment == "positive", prompt2 | model | parser),
+  (lambda x:x.sentiment == "negative", prompt3 | model | parser),
+  RunnableLambda(lambda x: "could not find sentiment")
+)
+
+chain = classifier_chain | branch_chain
+
+print(chain.invoke({"feedback" : "This is a beautiful phone"}))
+
+chain.get_graph().print_ascii()
+
+
